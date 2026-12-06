@@ -1,117 +1,57 @@
-//! An embedding Ability owns one surface. Documents use the existing single-window
-//! switching path in `documents`, without the desktop viewport manager.
+//! The OpenHarmony Ability owns the root viewport. The shared window manager runs in
+//! single-window mode, switching documents on that surface, as it does on the web.
 
-use crate::{WordApp, window_ui::WindowUi};
-use serde_json::Value;
+use crate::WordApp;
+use craft::ui::shell::embed;
+use std::sync::Arc;
 
-pub struct Windows;
-
-impl Windows {
-    pub(crate) fn new(_doc: u64) -> Self {
-        Self
-    }
-
-    pub(crate) fn native(&self) -> bool {
-        false
-    }
-
-    pub(crate) fn driven(&self) -> bool {
-        false
-    }
-
-    pub(crate) fn shown(&self) -> u64 {
-        1
-    }
+pub(crate) fn unavailable(command: &str) -> bool {
+    matches!(command, "view.newWindow" | "ui.checkForUpdates" | "help.checkForUpdates")
 }
 
+/// A host that supplies its own file service also owns its panels. Otherwise open the
+/// framework chooser in the root viewport, including its normal overwrite confirmation.
+pub(crate) enum EmbeddedPicker {
+    Pending,
+    InApp(Box<craft::dialogs::service::FilePanels>),
+    Host,
+}
+
+trait Surface: raw_window_handle::HasWindowHandle + raw_window_handle::HasDisplayHandle {}
+
 impl WordApp {
-    /// The host owns a single native surface.
-    pub fn window_count(&self) -> usize {
-        1
+    fn update_embedded_picker(&mut self, ctx: &egui::Context) {
+        if matches!(self.embedded_picker, EmbeddedPicker::Pending) {
+            let ctx = ctx.clone();
+            let (files, panels) = craft::dialogs::service::FileService::new(craft::host::Wake::new(move || ctx.request_repaint()));
+            self.host = Arc::new(self.host.with_files(Arc::new(files)));
+            self.embedded_picker = EmbeddedPicker::InApp(Box::new(panels));
+        }
+        if let EmbeddedPicker::InApp(panels) = &mut self.embedded_picker {
+            panels.pump_with(&mut self.dialog_host, None::<&&dyn Surface>);
+        }
     }
 
-    /// All UI and control input belong to the host's root viewport.
-    pub fn active_viewport(&self) -> egui::ViewportId {
-        egui::ViewportId::ROOT
-    }
-
-    pub(crate) fn active_surface_geometry(&self, _ctx: &egui::Context) -> (egui::ViewportId, Option<crate::control::SurfaceGeometry>) {
-        (self.active_viewport(), self.surface_geometry)
-    }
-
-    /// Additional native windows are unavailable on the host's single surface.
+    /// The Ability supplies its window through eframe; additional viewports are unavailable.
     pub fn set_window_builder(&mut self, _builder: egui::ViewportBuilder) {}
 
-    /// Closing the root surface closes the application, after its save prompts.
-    pub fn closes_a_window(&self) -> bool {
-        false
-    }
-
-    /// Ask about unsaved documents before allowing the host to quit.
-    pub fn quit(&mut self) -> bool {
-        let go = self.close_requested();
-        if go {
-            self.quit_requested = true;
+    /// Feed the embedded shell before each eframe pass, installing it before the first one.
+    pub fn raw_input_hook(&mut self, ctx: &egui::Context, _raw: &mut egui::RawInput) {
+        let installed = egui::Id::unique("wordcraft-embedded-runtime-installed");
+        if !ctx.data(|data| data.get_temp::<bool>(installed).unwrap_or(false)) {
+            let spec = craft::ui::InstallSpec::new(craft::host::target::ShellInfo::current(), Arc::new(craft::window::system::NoWindows));
+            let lang = crate::i18n::Lang::from_pref(&self.ui.language);
+            match embed::install(ctx, spec, &crate::ui_fonts(lang)) {
+                Ok(_) | Err(craft::ui::InstallError::AlreadyInstalled) => {
+                    ctx.data_mut(|data| data.insert_temp(installed, true));
+                }
+                Err(error) => {
+                    log::error!("unable to install the embedded editor UI: {error}");
+                    return;
+                }
+            }
         }
-        go
-    }
-
-    pub(crate) fn new_window(&mut self) {}
-
-    pub(crate) fn closes_only_its_window(&self, _id: &str, _params: &Value) -> bool {
-        false
-    }
-
-    pub(crate) fn close_window_only(&mut self) -> bool {
-        false
-    }
-
-    pub(crate) fn prune_windows(&mut self) {}
-
-    pub(crate) fn follow_in_windows(&mut self, _id: u64) -> bool {
-        false
-    }
-
-    pub(crate) fn window_shows(&mut self, _id: u64) {}
-
-    pub(crate) fn close_shown_document(&mut self) -> Result<(), String> {
-        self.session.close_document(self.session.document_id()).map_err(|e| e.to_string())?;
-        self.sync_document();
-        Ok(())
-    }
-
-    pub(crate) fn queue_for_window(&mut self, _document: u64, _req: &Value) -> bool {
-        false
-    }
-
-    pub(crate) fn switch_windows_entries(&self) -> Vec<(u64, String, bool)> {
-        Vec::new()
-    }
-
-    pub(crate) fn show_window(&mut self, _key: u64) {}
-
-    pub(crate) fn window_title(&self) -> String {
-        if !self.has_document() {
-            return self.display_name().replace('\0', "");
-        }
-        format!("{}{} - {}", self.title_stem(), if self.session.dirty { " •" } else { "" }, self.display_name()).replace('\0', "")
-    }
-
-    pub(crate) fn windows_ui(&mut self, ui: &mut egui::Ui) {
-        self.window_ui(ui);
-    }
-
-    pub(crate) fn send_control_input(&mut self, _ctx: &egui::Context) {}
-
-    pub(crate) fn control_input_is_roots(&self, _ctx: &egui::Context) -> bool {
-        true
-    }
-
-    pub(crate) fn window_id(&self, name: &'static str) -> egui::Id {
-        egui::Id::unique(name).with(self.windows.shown())
-    }
-
-    pub(crate) fn other_windows(&self) -> impl Iterator<Item = &WindowUi> {
-        std::iter::empty()
+        self.update_embedded_picker(ctx);
+        embed::before_input(ctx, |out| self.frame_input(out));
     }
 }

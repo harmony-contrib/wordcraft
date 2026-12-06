@@ -1,5 +1,7 @@
 //! Optional identity for applications embedding the editor.
 
+pub(crate) mod about;
+
 /// Host-owned identity; contributor and model credits still describe WordCraft.
 #[derive(Clone, Copy, Debug)]
 pub struct Branding {
@@ -11,9 +13,10 @@ pub struct Branding {
 impl crate::WordApp {
     /// The embedding application's name, or the upstream name when no brand is supplied.
     pub fn display_name(&self) -> &'static str {
-        self.services.branding.map_or("WordCraft", |brand| brand.name)
+        self.services.branding.map_or_else(|| crate::os_window::name_for(crate::os_window::identity()), |brand| brand.name)
     }
 
+    #[cfg(any(test, all(unix, not(target_os = "macos"), not(target_arch = "wasm32"))))]
     pub(crate) fn brand_text<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
         match self.services.branding {
             Some(brand) => text.replace("WordCraft", brand.name).into(),
@@ -28,27 +31,30 @@ impl Branding {
         if let Some(texture) = ctx.data(|data| data.get_temp::<egui::TextureHandle>(id)) {
             return texture;
         }
+        let texture = ctx.load_texture("wordcraft-host-icon", self.image(), egui::TextureOptions::LINEAR);
+        ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
+        texture
+    }
+
+    pub(crate) fn image(&self) -> egui::ColorImage {
         let mut reader = image::ImageReader::with_format(std::io::Cursor::new(self.icon_png), image::ImageFormat::Png);
         let mut limits = image::Limits::default();
         limits.max_image_width = Some(1024);
         limits.max_image_height = Some(1024);
         limits.max_alloc = Some(16 * 1024 * 1024);
         reader.limits(limits);
-        let image = reader.decode().map_or_else(
+        reader.decode().map_or_else(
             |_| egui::ColorImage::filled([1, 1], egui::Color32::TRANSPARENT),
             |image| {
                 let image = image.to_rgba8();
                 egui::ColorImage::from_rgba_unmultiplied([image.width() as usize, image.height() as usize], image.as_raw())
             },
-        );
-        let texture = ctx.load_texture("wordcraft-host-icon", image, egui::TextureOptions::LINEAR);
-        ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
-        texture
+        )
     }
 
-    pub(crate) fn show_icon(&self, ui: &mut egui::Ui, size: f32) {
+    pub(crate) fn show_icon(&self, ui: &mut egui::Ui, size: f32) -> egui::Rect {
         let texture = self.texture(ui.ctx());
-        ui.image((texture.id(), egui::vec2(size, size)));
+        ui.image((texture.id(), egui::vec2(size, size))).rect
     }
 }
 
@@ -81,16 +87,9 @@ mod tests {
             wordcraft_engine::Session::new(wordcraft_doc::Document::new()),
             Services { branding: Some(Branding { name: "Quilrune", icon_png: &[], attribution: "Based on WordCraft" }), ..Default::default() },
         );
-        app.dialog = Some(crate::dialogs::Dialog::About { tab: 0 });
-        let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(1100.0, 800.0)).build_ui_state(
-            |ui, app: &mut WordApp| {
-                let ctx = ui.ctx().clone();
-                app.logic(&ctx);
-                app.ui(ui);
-            },
-            app,
-        );
-        harness.run();
+        app.run("ui.dialog", serde_json::json!({"name": "about"})).unwrap();
+        let mut harness = crate::test_harness::builder().with_size(egui::vec2(1100.0, 800.0)).build_eframe(|_| app);
+        harness.run_steps(4);
         assert!(harness.query_by_label("Quilrune").is_some());
         assert!(harness.query_by_label("Based on WordCraft").is_some());
         assert!(harness.query_by_label("Contributors").is_some());
