@@ -52,8 +52,13 @@ pub(crate) fn show(ui: &mut Ui, _cx: &mut BodyCx<'_>, app: &mut WordApp) {
     // (`TitleBar::show_titled`), so each borrow below succeeds.
     let app = RefCell::new(app);
     let (lead, trail) = (std::cell::Cell::new(None), std::cell::Cell::new(None));
-    // The bar always names the document, under the OS's own title bar too (prod `chrome.rs:425-471`).
-    let out = TitleBar::new().title_when_native().show_titled(
+    // The bar always names the document on desktop native frames, under the OS's own title bar too
+    // (prod `chrome.rs:425-471`). On OpenHarmony, the native OS title bar directly above already
+    // shows the window title, so omit `.title_when_native()` to avoid duplicating it.
+    let bar = TitleBar::new();
+    #[cfg(not(target_env = "ohos"))]
+    let bar = bar.title_when_native();
+    let out = bar.show_titled(
         ui,
         title,
         |ui, _| {
