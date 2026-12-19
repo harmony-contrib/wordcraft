@@ -578,7 +578,17 @@ impl Recovery {
             if !self.busy {
                 return None;
             }
-            self.rx.recv().map_err(|_| mpsc::TryRecvError::Disconnected)
+            // On OpenHarmony the exit path must not hang behind a stuck worker: wait at most a
+            // second, and leave the job under way (`busy`) when it does not answer.
+            #[cfg(target_env = "ohos")]
+            let answer = match self.rx.recv_timeout(Duration::from_secs(1)) {
+                Ok(e) => Ok(e),
+                Err(mpsc::RecvTimeoutError::Timeout) => Err(mpsc::TryRecvError::Empty),
+                Err(mpsc::RecvTimeoutError::Disconnected) => Err(mpsc::TryRecvError::Disconnected),
+            };
+            #[cfg(not(target_env = "ohos"))]
+            let answer = self.rx.recv().map_err(|_| mpsc::TryRecvError::Disconnected);
+            answer
         } else {
             self.rx.try_recv()
         };
