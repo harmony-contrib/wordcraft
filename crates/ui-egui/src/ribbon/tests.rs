@@ -102,6 +102,244 @@ fn double_click_on_format_painter_makes_it_sticky() {
     assert!(matches!(app.session.painter, Some((_, _, true))), "the double-click leaves it sticky");
 }
 
+/// The ribbon button itself: two quick clicks leave the painter sticky and armed, with nothing
+/// the command runtime replays later turning it off again.
+#[test]
+fn a_double_click_on_the_ribbon_format_painter_button_keeps_it_sticky() {
+    let mut app = WordApp::new(Session::new(wordcraft_doc::Document::from_text("Text")), crate::Services::default());
+    app.ui.language = "en".into();
+    app.run("ui.tab", json!({"tab": "Home"})).unwrap();
+    // The two presses of a double-click fall within the framework's 0.3 s click run; the default
+    // kittest step (0.25 s) leaves a frame between them and would count two single clicks.
+    let mut h = crate::test_harness::builder().with_size(vec2(2560.0, 900.0)).with_step_dt(0.05).build_ui_state(
+        |ui, app: &mut WordApp| {
+            let ctx = ui.ctx().clone();
+            app.logic(&ctx);
+            app.ui(ui);
+        },
+        app,
+    );
+    crate::test_harness::cjk_stand_in(&h.ctx);
+    crate::test_harness::frames(&mut h, 4);
+    let node = h.query_all(By::new().role(egui::accesskit::Role::Button).label("Format")).next().unwrap_or_else(|| panic!("a button named Format"));
+    let at = node.rect().center();
+    let pointer = |pos, pressed| egui::Event::PointerButton { pos, pressed, button: egui::PointerButton::Primary, modifiers: egui::Modifiers::NONE };
+    h.event(egui::Event::PointerMoved(at));
+    crate::test_harness::frames(&mut h, 1);
+    for _ in 0..2 {
+        h.event(pointer(at, true));
+        crate::test_harness::frames(&mut h, 1);
+        h.event(pointer(at, false));
+        crate::test_harness::frames(&mut h, 1);
+    }
+    assert!(matches!(h.state().session.painter, Some((_, _, true))), "the double-click leaves the painter on across uses");
+    // The commands a click fires run at the head of the following frame; the sticky brush outlives them.
+    crate::test_harness::frames(&mut h, 4);
+    assert!(matches!(h.state().session.painter, Some((_, _, true))), "and stays on once the paused clicks run");
+}
+
+/// A double-click whose first release and second press arrive in one pass: the pass reports the
+/// first click's activation and the second press together. The ribbon still ends sticky, and the
+/// shared activation does not toggle the painter off again.
+#[test]
+fn a_double_click_whose_second_press_shares_a_pass_keeps_the_format_painter_sticky() {
+    let mut app = WordApp::new(Session::new(wordcraft_doc::Document::from_text("Text")), crate::Services::default());
+    app.ui.language = "en".into();
+    app.run("ui.tab", json!({"tab": "Home"})).unwrap();
+    let mut h = crate::test_harness::builder().with_size(vec2(2560.0, 900.0)).with_step_dt(0.05).build_ui_state(
+        |ui, app: &mut WordApp| {
+            let ctx = ui.ctx().clone();
+            app.logic(&ctx);
+            app.ui(ui);
+        },
+        app,
+    );
+    crate::test_harness::cjk_stand_in(&h.ctx);
+    crate::test_harness::frames(&mut h, 4);
+    let node = h.query_all(By::new().role(egui::accesskit::Role::Button).label("Format")).next().unwrap_or_else(|| panic!("a button named Format"));
+    let at = node.rect().center();
+    let pointer = |pos, pressed| egui::Event::PointerButton { pos, pressed, button: egui::PointerButton::Primary, modifiers: egui::Modifiers::NONE };
+    h.event(egui::Event::PointerMoved(at));
+    crate::test_harness::frames(&mut h, 1);
+    h.event(pointer(at, true));
+    crate::test_harness::frames(&mut h, 1);
+    h.event(pointer(at, false));
+    h.event(pointer(at, true));
+    crate::test_harness::frames(&mut h, 1);
+    assert!(matches!(h.state().session.painter, Some((_, _, true))), "the second press makes the double-click leave the painter on across uses");
+    h.event(pointer(at, false));
+    crate::test_harness::frames(&mut h, 1);
+    assert!(matches!(h.state().session.painter, Some((_, _, true))), "the first click's activation does not turn it off");
+    crate::test_harness::frames(&mut h, 4);
+    assert!(matches!(h.state().session.painter, Some((_, _, true))), "and it stays on over the passes after");
+}
+
+/// A double tap as a touch layer sends it: both presses arrive before the release, so the release
+/// activates the first press alone and the second press never activates. The tap still leaves the
+/// painter sticky, the late first-click activation does not turn it off, and a later single click
+/// still does.
+#[test]
+fn a_double_tap_with_no_release_between_its_presses_keeps_the_format_painter_sticky() {
+    let mut app = WordApp::new(Session::new(wordcraft_doc::Document::from_text("Text")), crate::Services::default());
+    app.ui.language = "en".into();
+    app.run("ui.tab", json!({"tab": "Home"})).unwrap();
+    let mut h = crate::test_harness::builder().with_size(vec2(2560.0, 900.0)).with_step_dt(0.05).build_ui_state(
+        |ui, app: &mut WordApp| {
+            let ctx = ui.ctx().clone();
+            app.logic(&ctx);
+            app.ui(ui);
+        },
+        app,
+    );
+    crate::test_harness::cjk_stand_in(&h.ctx);
+    crate::test_harness::frames(&mut h, 4);
+    let node = h.query_all(By::new().role(egui::accesskit::Role::Button).label("Format")).next().unwrap_or_else(|| panic!("a button named Format"));
+    let at = node.rect().center();
+    let pointer = |pos, pressed| egui::Event::PointerButton { pos, pressed, button: egui::PointerButton::Primary, modifiers: egui::Modifiers::NONE };
+    h.event(egui::Event::PointerMoved(at));
+    crate::test_harness::frames(&mut h, 1);
+    h.event(pointer(at, true));
+    crate::test_harness::frames(&mut h, 1);
+    h.event(pointer(at, true));
+    crate::test_harness::frames(&mut h, 1);
+    h.event(pointer(at, false));
+    crate::test_harness::frames(&mut h, 1);
+    assert!(matches!(h.state().session.painter, Some((_, _, true))), "the double tap leaves the painter on across uses");
+    crate::test_harness::frames(&mut h, 4);
+    assert!(matches!(h.state().session.painter, Some((_, _, true))), "and the first click's late activation does not turn it off");
+    // Past the click run, a single click is a single click again.
+    crate::test_harness::frames(&mut h, 8);
+    h.event(pointer(at, true));
+    crate::test_harness::frames(&mut h, 1);
+    h.event(pointer(at, false));
+    crate::test_harness::frames(&mut h, 1);
+    assert!(h.state().session.painter.is_none(), "a later single click turns the sticky painter off");
+}
+
+/// A double tap whose two presses both land in one pass (a touch layer sends both before the
+/// release, and a slow frame can put them together): the release then activates the first press
+/// alone, and that activation must not toggle the sticky painter off again.
+#[test]
+fn a_double_tap_with_both_presses_in_one_pass_keeps_the_format_painter_sticky() {
+    let mut app = WordApp::new(Session::new(wordcraft_doc::Document::from_text("Text")), crate::Services::default());
+    app.ui.language = "en".into();
+    app.run("ui.tab", json!({"tab": "Home"})).unwrap();
+    let mut h = crate::test_harness::builder().with_size(vec2(2560.0, 900.0)).with_step_dt(0.05).build_ui_state(
+        |ui, app: &mut WordApp| {
+            let ctx = ui.ctx().clone();
+            app.logic(&ctx);
+            app.ui(ui);
+        },
+        app,
+    );
+    crate::test_harness::cjk_stand_in(&h.ctx);
+    crate::test_harness::frames(&mut h, 4);
+    let node = h.query_all(By::new().role(egui::accesskit::Role::Button).label("Format")).next().unwrap_or_else(|| panic!("a button named Format"));
+    let at = node.rect().center();
+    let pointer = |pos, pressed| egui::Event::PointerButton { pos, pressed, button: egui::PointerButton::Primary, modifiers: egui::Modifiers::NONE };
+    h.event(egui::Event::PointerMoved(at));
+    crate::test_harness::frames(&mut h, 1);
+    h.event(pointer(at, true));
+    h.event(pointer(at, true));
+    crate::test_harness::frames(&mut h, 1);
+    assert!(
+        matches!(h.state().session.painter, Some((_, _, true))),
+        "the two presses in one pass make the double tap leave the painter on across uses"
+    );
+    h.event(pointer(at, false));
+    crate::test_harness::frames(&mut h, 1);
+    assert!(matches!(h.state().session.painter, Some((_, _, true))), "the release's first-click activation does not turn it off");
+    crate::test_harness::frames(&mut h, 4);
+    assert!(matches!(h.state().session.painter, Some((_, _, true))), "and it stays on over the passes after");
+    crate::test_harness::frames(&mut h, 8);
+    h.event(pointer(at, true));
+    crate::test_harness::frames(&mut h, 1);
+    h.event(pointer(at, false));
+    crate::test_harness::frames(&mut h, 1);
+    assert!(h.state().session.painter.is_none(), "a later single click turns the sticky painter off");
+}
+
+/// A mouse double-click whose presses and releases all land in one pass: the pass reports the
+/// first click's activation together with the second press, and the painter still ends sticky
+/// straight away, with no pass in between where the shared activation has toggled it off.
+#[test]
+fn a_double_click_entirely_in_one_pass_keeps_the_format_painter_sticky() {
+    let mut app = WordApp::new(Session::new(wordcraft_doc::Document::from_text("Text")), crate::Services::default());
+    app.ui.language = "en".into();
+    app.run("ui.tab", json!({"tab": "Home"})).unwrap();
+    let mut h = crate::test_harness::builder().with_size(vec2(2560.0, 900.0)).with_step_dt(0.05).build_ui_state(
+        |ui, app: &mut WordApp| {
+            let ctx = ui.ctx().clone();
+            app.logic(&ctx);
+            app.ui(ui);
+        },
+        app,
+    );
+    crate::test_harness::cjk_stand_in(&h.ctx);
+    crate::test_harness::frames(&mut h, 4);
+    let node = h.query_all(By::new().role(egui::accesskit::Role::Button).label("Format")).next().unwrap_or_else(|| panic!("a button named Format"));
+    let at = node.rect().center();
+    let pointer = |pos, pressed| egui::Event::PointerButton { pos, pressed, button: egui::PointerButton::Primary, modifiers: egui::Modifiers::NONE };
+    h.event(egui::Event::PointerMoved(at));
+    crate::test_harness::frames(&mut h, 1);
+    h.event(pointer(at, true));
+    h.event(pointer(at, false));
+    h.event(pointer(at, true));
+    h.event(pointer(at, false));
+    crate::test_harness::frames(&mut h, 1);
+    assert!(matches!(h.state().session.painter, Some((_, _, true))), "the one-pass double-click leaves the painter on across uses");
+    crate::test_harness::frames(&mut h, 4);
+    assert!(matches!(h.state().session.painter, Some((_, _, true))), "and it stays on once the paused clicks run");
+}
+
+/// A double-click across a slow frame: the debug build on a device can take a few hundred
+/// milliseconds a frame, so the second press reaches the ribbon more than the framework's click
+/// run after the first in pass time, and the framework counts it as a fresh click. The button
+/// still reads the pair as one double-click from the frame interval, leaves the painter sticky,
+/// and drops the second click's activation.
+#[test]
+fn a_double_click_across_a_slow_frame_keeps_the_format_painter_sticky() {
+    let mut app = WordApp::new(Session::new(wordcraft_doc::Document::from_text("Text")), crate::Services::default());
+    app.ui.language = "en".into();
+    app.run("ui.tab", json!({"tab": "Home"})).unwrap();
+    let mut h = crate::test_harness::builder().with_size(vec2(2560.0, 900.0)).with_step_dt(0.05).build_ui_state(
+        |ui, app: &mut WordApp| {
+            let ctx = ui.ctx().clone();
+            app.logic(&ctx);
+            app.ui(ui);
+        },
+        app,
+    );
+    crate::test_harness::cjk_stand_in(&h.ctx);
+    crate::test_harness::frames(&mut h, 4);
+    let node = h.query_all(By::new().role(egui::accesskit::Role::Button).label("Format")).next().unwrap_or_else(|| panic!("a button named Format"));
+    let at = node.rect().center();
+    let pointer = |pos, pressed| egui::Event::PointerButton { pos, pressed, button: egui::PointerButton::Primary, modifiers: egui::Modifiers::NONE };
+    h.event(egui::Event::PointerMoved(at));
+    crate::test_harness::frames(&mut h, 1);
+    h.event(pointer(at, true));
+    crate::test_harness::frames(&mut h, 1);
+    h.event(pointer(at, false));
+    crate::test_harness::frames(&mut h, 1);
+    assert!(matches!(h.state().session.painter, Some((_, _, false))), "the first click arms the painter for one use");
+    // The next frame takes 0.35 s: the second press lands more than the 0.3 s click run after the
+    // first in pass time, as the device's slow debug frames do, and the frame interval is the lag.
+    let now = h.ctx.input(|i| i.time);
+    h.input_mut().time = Some(now + 0.35);
+    h.event(pointer(at, true));
+    crate::test_harness::frames(&mut h, 1);
+    h.input_mut().time = None;
+    assert!(
+        matches!(h.state().session.painter, Some((_, _, true))),
+        "the slow second press is read as the double-click and leaves the painter on across uses"
+    );
+    h.event(pointer(at, false));
+    crate::test_harness::frames(&mut h, 1);
+    assert!(matches!(h.state().session.painter, Some((_, _, true))), "the second click's activation does not turn it off");
+    crate::test_harness::frames(&mut h, 4);
+    assert!(matches!(h.state().session.painter, Some((_, _, true))), "and it stays on over the passes after");
+}
+
 /// A 1440 pt window shows the Home tab's Paragraph group whole, not collapsed into one button: its font box and
 /// size box are a ribbon's short fields and its buttons sit flat and close.
 #[test]
